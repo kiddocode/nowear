@@ -1,0 +1,17 @@
+{
+  "name": "bodorrio.",
+  "short_name": "bodorrio.",
+  "description": "Vuestra boda, organizada",
+  "start_url": "/bodorrio/index.html",
+  "scope": "/bodorrio/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3EEFC",
+  "theme_color": "#F3EEFC",
+  "lang": "es",
+  "icons": [
+    {"src": "/bodorrio/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/bodorrio/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/bodorrio/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
