@@ -4,6 +4,7 @@ Disallow: /dashboard
 Disallow: /dashboard/
 Disallow: /api/
 Disallow: /evento/
+Disallow: /boda/
 
 Sitemap: https://nowear.es/sitemap.xml
 # LLMs

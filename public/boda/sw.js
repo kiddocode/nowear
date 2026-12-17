@@ -1,0 +1,20 @@
+// Service worker mínimo: guarda la app para abrirla rápido y sin conexión.
+// Nunca guarda llamadas a Supabase (los datos van siempre por red).
+const CACHE = 'bodorrio-boda-v1';
+const SHELL = ['/boda/index.html', '/boda/manifest.webmanifest', '/boda/icons/icon-192.png', '/boda/icons/icon-512.png', '/boda/icons/apple-touch-icon.png'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin) return; // Supabase y fuentes: red normal
+  // Red primero (siempre la versión nueva si hay conexión), caché si no hay
+  e.respondWith(
+    fetch(e.request).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return r; })
+      .catch(() => caches.match(e.request).then(m => m || caches.match('/boda/index.html')))
+  );
+});
