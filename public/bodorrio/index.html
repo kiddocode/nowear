@@ -293,6 +293,11 @@ const CFG={url:'https://qhuatexjyxbunotvghjh.supabase.co',anon:'sb_publishable_t
 /* ============================================================== */
 const SYNC={'bodorrio.app.v2':'app','bodorrio.money.v2':'money'};
 const NAMES=Object.values(SYNC);
+/* Almacenamiento a prueba de "quota exceeded" (Safari del iPhone) */
+const memLS={},nSet=Storage.prototype.setItem,nGet=Storage.prototype.getItem,nRem=Storage.prototype.removeItem;
+Storage.prototype.setItem=function(k,v){try{nSet.call(this,k,v);if(this===window.localStorage)delete memLS[k]}catch(e){if(this===window.localStorage&&String(k).indexOf('bodorrio.')===0){memLS[k]=String(v);try{nRem.call(this,k)}catch(x){}}else throw e}};
+Storage.prototype.getItem=function(k){return this===window.localStorage&&Object.prototype.hasOwnProperty.call(memLS,k)?memLS[k]:nGet.call(this,k)};
+Storage.prototype.removeItem=function(k){if(this===window.localStorage)delete memLS[k];return nRem.call(this,k)};
 const LS=window.localStorage, rawSet=Storage.prototype.setItem, $=id=>document.getElementById(id);
 const keyOf=n=>Object.keys(SYNC).find(k=>SYNC[k]===n);
 let session=null;try{session=JSON.parse(LS.getItem('bodorrio.session')||'null')}catch{}
