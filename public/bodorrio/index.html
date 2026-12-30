@@ -285,7 +285,7 @@ const sidebar=document.getElementById('sidebar'),overlay=document.getElementById
 <div class="err" id="g-err" role="alert"></div>
 <button class="alt" id="g-out" type="button" hidden>Salir y probar con otra cuenta</button>
 </div></div>
-<div id="sync-pill" role="status"><span id="sync-txt"></span><a id="sync-out">Salir</a></div>
+<div id="sync-pill" role="status"><span id="sync-txt"></span><a id="sync-bak" style="cursor:pointer;margin-right:12px">Copia</a><a id="sync-out">Salir</a></div>
 <script>
 (()=>{
 /* ====== CONFIGURACIÓN: pega aquí tu anon key de Supabase ====== */
@@ -301,7 +301,7 @@ Storage.prototype.removeItem=function(k){if(this===window.localStorage)delete me
 const LS=window.localStorage, rawSet=Storage.prototype.setItem, $=id=>document.getElementById(id);
 const keyOf=n=>Object.keys(SYNC).find(k=>SYNC[k]===n);
 let session=null;try{session=JSON.parse(LS.getItem('bodorrio.session')||'null')}catch{}
-let started=false, timers={}, pushing={}, last={};
+let started=false, timers={}, pushing={}, last={}, base={}, cDepth={}, recoveryMem={};
 const hash=str=>{let h=5381;for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))|0;return str.length+':'+h};
 
 /* ---------- Auth y API (sin librerías externas) ---------- */
@@ -315,7 +315,76 @@ function pill(state){const p=$('sync-pill'),t=$('sync-txt');p.classList.add('on'
 
 /* ---------- Guardar cambios en Supabase ---------- */
 function queue(name){rawSet.call(LS,'bodorrio.dirty.'+name,'1');clearTimeout(timers[name]);timers[name]=setTimeout(()=>push(name),1500);pill('saving')}
-async function push(name){if(pushing[name])return;const raw=LS.getItem(keyOf(name));if(!raw)return;pushing[name]=true;try{const res=await api('bodorrio_data?on_conflict=key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify({key:name,value:JSON.parse(raw),updated_by:session?.user?.email||null})});rawSet.call(LS,'bodorrio.ts.'+name,res[0].updated_at);last[name]=hash(raw);if(LS.getItem(keyOf(name))===raw)LS.removeItem('bodorrio.dirty.'+name);else queue(name);pill(NAMES.some(n=>LS.getItem('bodorrio.dirty.'+n))?'saving':'ok')}catch(e){pill('offline');clearTimeout(timers[name]);timers[name]=setTimeout(()=>push(name),15000)}finally{pushing[name]=false}}
+/* ---------- Subida segura (v25) ---------- */
+function sameJ(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function isObj(x){return x&&typeof x==='object'&&!Array.isArray(x)}
+function hasIds(l){if(!Array.isArray(l))return false;const seen=new Set();for(const x of l){if(!isObj(x)||x.id===undefined||seen.has(x.id))return false;seen.add(x.id)}return true}
+/* Junta tres versiones: la de partida (b), la mia (l) y la de la nube (r) */
+function merge3(b,l,r){
+  if(sameJ(l,r))return l; if(sameJ(l,b))return r; if(sameJ(r,b))return l;
+  if(isObj(l)&&isObj(r)){const o={};for(const k of new Set([...Object.keys(l),...Object.keys(r)])){const bv=isObj(b)?b[k]:undefined,lv=l[k],rv=r[k];
+    if(lv===undefined){if(sameJ(rv,bv))continue;o[k]=rv;continue}
+    if(rv===undefined){if(sameJ(lv,bv))continue;o[k]=lv;continue}
+    o[k]=merge3(bv,lv,rv)}return o}
+  if(hasIds(l)&&hasIds(r)){const bb=hasIds(b)?new Map(b.map(x=>[x.id,x])):new Map(),lm=new Map(l.map(x=>[x.id,x])),out=[],seen=new Set();
+    for(const x of r){seen.add(x.id);const bv=bb.get(x.id),lv=lm.get(x.id);
+      if(!lm.has(x.id)){if(bb.has(x.id)&&sameJ(x,bv))continue;out.push(x);continue}
+      out.push(merge3(bv,lv,x))}
+    for(const x of l){if(seen.has(x.id))continue;if(bb.has(x.id)&&sameJ(x,bb.get(x.id)))continue;out.push(x)}
+    return out}
+  return l}
+function dl(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},3000)}
+function stamp(){return new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}
+function downloadBackup(){dl('bodorrio-copia-'+stamp()+'.json',JSON.stringify({savedAt:new Date().toISOString(),app:LS.getItem('bodorrio.app.v2'),money:LS.getItem('bodorrio.money.v2')}))}
+function keepRecovery(name,raw){recoveryMem[name]=raw;try{dl('bodorrio-recuperacion-'+name+'-'+stamp()+'.json',raw)}catch{}}
+function banner(msg,btn){let d=document.getElementById('bodorrio-notice');if(!d){d=document.createElement('div');d.id='bodorrio-notice';d.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:70px;max-width:560px;z-index:99999;background:#25212C;color:#fff;padding:14px 18px;border-radius:16px;font:500 14px/1.4 DM Sans,system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.3)';document.body.appendChild(d)}d.innerHTML='';const t=document.createElement('span');t.textContent=msg;d.appendChild(t);const x=document.createElement('a');x.textContent=' Cerrar';x.style.cssText='margin-left:10px;color:#FFE65C;cursor:pointer;text-decoration:underline';x.onclick=()=>d.remove();if(btn){const y=document.createElement('a');y.textContent=btn.t;y.style.cssText='margin-left:10px;color:#FFE65C;cursor:pointer;text-decoration:underline';y.onclick=btn.f;d.appendChild(y)}d.appendChild(x)}
+function photoCount(raw){return (String(raw).match(/"image":"data:/g)||[]).length}
+async function photoGuard(name,raw){
+  if(name!=='app'||!base[name])return true;
+  const n=photoCount(raw),b=photoCount(base[name]);
+  if(b>=10&&n<b*0.5){
+    if(confirm('Ojo: esta copia tiene '+n+' fotos y la guardada tiene '+b+'. Si sigues, se pierden fotos.\n\nAceptar = subirla igualmente.\nCancelar = no subirla y volver a cargar lo guardado (te descargo tus cambios aparte).'))return true;
+    keepRecovery(name,raw);LS.removeItem('bodorrio.dirty.'+name);setTimeout(()=>location.reload(),1500);return false}
+  return true}
+async function conflict(name){
+  cDepth[name]=(cDepth[name]||0)+1;
+  if(cDepth[name]>3){banner('No consigo juntar los cambios de este dispositivo con los de otro. Pulsa Copia para guardar los tuyos y recarga la página.');return}
+  const rows=await api('bodorrio_data?select=value,updated_at&key=eq.'+name),r=rows[0],raw=LS.getItem(keyOf(name));
+  if(!r){LS.removeItem('bodorrio.ts.'+name);LS.setItem('bodorrio.force.'+name,'1');return push(name)}
+  let merged=null;
+  if(base[name]){try{merged=merge3(JSON.parse(base[name]),JSON.parse(raw),r.value)}catch{}}
+  if(merged){
+    const m=JSON.stringify(merged);rawSet.call(LS,keyOf(name),m);rawSet.call(LS,'bodorrio.ts.'+name,r.updated_at);base[name]=JSON.stringify(r.value);last[name]=hash(m);
+    sessionStorage.setItem('bodorrio.notice','Se han juntado tus cambios con los que se hicieron desde otro dispositivo.');
+    await push(name);
+    if(!(LS.getItem('bodorrio.dirty.'+name)==='1'))location.reload()
+  }else{
+    keepRecovery(name,raw);rawSet.call(LS,keyOf(name),JSON.stringify(r.value));rawSet.call(LS,'bodorrio.ts.'+name,r.updated_at);LS.removeItem('bodorrio.dirty.'+name);
+    sessionStorage.setItem('bodorrio.notice','Había cambios sin subir en este dispositivo y la nube tenía otros más nuevos. He cargado lo de la nube y te he descargado tus cambios aparte.');
+    setTimeout(()=>location.reload(),1500)}
+}
+async function pushOnce(name,raw){
+  if(!(await photoGuard(name,raw)))return 'stop';
+  const ts=LS.getItem('bodorrio.ts.'+name),force=LS.getItem('bodorrio.force.'+name)==='1',by=session?.user?.email||null;let row;
+  if(ts&&!force){
+    const res=await api('bodorrio_data?key=eq.'+name+'&updated_at=eq.'+encodeURIComponent(ts),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({value:JSON.parse(raw),updated_by:by})});
+    if(!res||!res.length)return 'redo';
+    row=res[0]}
+  else{
+    if(!force){const ex=await api('bodorrio_data?select=updated_at&key=eq.'+name);if(ex&&ex.length)return 'redo'}
+    const res=await api('bodorrio_data?on_conflict=key',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=representation'},body:JSON.stringify({key:name,value:JSON.parse(raw),updated_by:by})});
+    row=res[0];LS.removeItem('bodorrio.force.'+name)}
+  rawSet.call(LS,'bodorrio.ts.'+name,row.updated_at);base[name]=raw;last[name]=hash(raw);cDepth[name]=0;
+  if(LS.getItem(keyOf(name))===raw)LS.removeItem('bodorrio.dirty.'+name);else queue(name);
+  pill(NAMES.some(n=>LS.getItem('bodorrio.dirty.'+n))?'saving':'ok');
+  return 'ok'}
+async function push(name){if(pushing[name])return;const raw=LS.getItem(keyOf(name));if(!raw)return;pushing[name]=true;let st='ok';
+  try{st=await pushOnce(name,raw)}catch(e){st='err'}
+  pushing[name]=false;
+  const retry=()=>{pill('offline');clearTimeout(timers[name]);timers[name]=setTimeout(()=>push(name),15000)};
+  if(st==='err')retry();
+  else if(st==='redo'){try{await conflict(name)}catch(e){retry()}}
+}
 function flush(){NAMES.forEach(n=>{if(LS.getItem('bodorrio.dirty.'+n)){clearTimeout(timers[n]);push(n)}})}
 function hookStorage(){Storage.prototype.setItem=function(k,v){rawSet.call(this,k,v);if(this===LS&&SYNC[k]&&hash(String(v))!==last[SYNC[k]])queue(SYNC[k])}}
 
@@ -343,17 +412,25 @@ async function boot(){
     $(id).textContent=JSON.stringify(v)
   }
   /* estado: gana lo de la nube, salvo cambios locales sin subir */
-  const toPush=[];
+  const toPush=[];let recovered=false;
+  const adopt=(name,r)=>{const k=keyOf(name),raw=JSON.stringify(r.value);rawSet.call(LS,k,raw);rawSet.call(LS,'bodorrio.ts.'+name,r.updated_at);base[name]=raw};
   for(const name of NAMES){
-    const k=keyOf(name),dirty=LS.getItem('bodorrio.dirty.'+name)==='1',r=remote?.[name];
-    if(dirty&&LS.getItem(k)){toPush.push(name)}
-    else if(r){rawSet.call(LS,k,JSON.stringify(r.value));rawSet.call(LS,'bodorrio.ts.'+name,r.updated_at)}
-    else if(remote&&LS.getItem(k)){toPush.push(name)}
+    const k=keyOf(name),loc=LS.getItem(k),dirty=LS.getItem('bodorrio.dirty.'+name)==='1',r=remote?.[name],ts=LS.getItem('bodorrio.ts.'+name),force=LS.getItem('bodorrio.force.'+name)==='1';
+    if(force&&loc){toPush.push(name)}
+    else if(dirty&&loc){
+      if(!r){toPush.push(name)}
+      else if(ts&&new Date(ts).getTime()===new Date(r.updated_at).getTime()){base[name]=JSON.stringify(r.value);toPush.push(name)}
+      else{keepRecovery(name,loc);adopt(name,r);LS.removeItem('bodorrio.dirty.'+name);recovered=true}
+    }
+    else if(r){adopt(name,r)}
+    else if(remote&&loc){toPush.push(name)}
   }
-  $('gate').hidden=true;$('sync-out').onclick=signOut;
+  if(recovered)sessionStorage.setItem('bodorrio.notice','Este dispositivo tenía cambios sin subir, pero la nube tenía otros más nuevos. He cargado lo de la nube y te he descargado tus cambios aparte para que no se pierdan.');
+  $('gate').hidden=true;$('sync-out').onclick=signOut;$('sync-bak').onclick=downloadBackup;
   if(!started){started=true;runApp();NAMES.forEach(n=>{const v=LS.getItem(keyOf(n));if(v)last[n]=hash(v)});hookStorage()}
   pill(offline?'off':'ok');
   toPush.forEach(n=>queue(n));
+  {const nt=sessionStorage.getItem('bodorrio.notice');if(nt){sessionStorage.removeItem('bodorrio.notice');banner(nt)}}
   /* documentos PDF: se cargan en segundo plano */
   if(!offline)api('bodorrio_data?select=value&key=eq.seed-docs').then(d=>{if(d[0])$('private-documents').textContent=JSON.stringify(d[0].value)}).catch(()=>{})
 }
